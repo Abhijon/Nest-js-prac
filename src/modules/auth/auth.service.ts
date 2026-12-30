@@ -7,7 +7,7 @@ import {
 
 import * as bcrypt from 'bcrypt';
 import { ConfigService } from '@nestjs/config';
-
+import { Role } from '../../common/enums/role.enum.js';
 import { UsersService } from '../users/users.service.js';
 import { SignupDto } from './dto/signup.dto.js';
 import { VerifyOtpDto } from './dto/verify-otp.dto.js';
@@ -20,6 +20,97 @@ export class AuthService {
     private readonly usersService: UsersService,
     private readonly configService: ConfigService,
   ) {}
+
+// ADMIN SIGNUP
+async signupAdmin(signupDto: SignupDto) {
+  const email = signupDto.email.toLowerCase().trim();
+
+  const existingUser =
+    await this.usersService.findByEmail(email);
+
+  if (existingUser) {
+    throw new ConflictException('Email is already registered');
+  }
+
+  const hashedPassword = await bcrypt.hash(
+    signupDto.password,
+    12,
+  );
+
+  const user = await this.usersService.create({
+    name: signupDto.name.trim(),
+    email,
+    password: hashedPassword,
+    isVerified: true,
+    role: Role.ADMIN,
+  });
+
+  return {
+    message: 'Admin registered successfully.',
+    user: {
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      isVerified: user.isVerified,
+    },
+  };
+}
+
+// ADMIN LOGIN
+async loginAdmin(loginDto: LoginDto) {
+  const email = loginDto.email.toLowerCase().trim();
+
+  const user = await this.usersService.findByEmail(
+    email,
+    true,
+  );
+
+  if (!user || user.role !== Role.ADMIN) {
+    throw new UnauthorizedException(
+      'Invalid email or password',
+    );
+  }
+
+  const isPasswordValid = await bcrypt.compare(
+    loginDto.password,
+    user.password,
+  );
+
+  if (!isPasswordValid) {
+    throw new UnauthorizedException(
+      'Invalid email or password',
+    );
+  }
+
+  const secret =
+    this.configService.getOrThrow<string>('JWT_SECRET');
+
+  const accessToken = generateJwt(
+    {
+      sub: user._id.toString(),
+      email: user.email,
+      role: user.role,
+    },
+    secret,
+    7 * 24 * 60 * 60,
+  );
+
+  return {
+    message: 'Admin login successful',
+    accessToken,
+    tokenType: 'Bearer',
+    expiresIn: '7d',
+    user: {
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      role: user.role,
+    },
+  };
+}
+
+
 
   // SIGNUP
   async signup(signupDto: SignupDto) {
@@ -123,7 +214,8 @@ export class AuthService {
     const accessToken = generateJwt(
       {
         sub: user._id.toString(),
-        email: user.email,
+  email: user.email,
+  role: user.role,
       },
       secret,
       7 * 24 * 60 * 60,

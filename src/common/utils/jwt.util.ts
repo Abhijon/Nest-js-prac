@@ -1,8 +1,11 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { Role } from '../enums/role.enum.js';
+
 
 interface JwtPayload {
   sub: string;
   email: string;
+  role: Role;
   iat?: number;
   exp?: number;
 }

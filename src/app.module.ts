@@ -13,6 +13,7 @@ import { UsersModule } from './modules/users/users.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 
 import { AuthMiddleware } from './common/middleware/auth.middleware.js';
+import { ProductsModule } from './modules/products/products.module.js';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { AuthMiddleware } from './common/middleware/auth.middleware.js';
     UsersModule,
     AuthModule,
     HealthModule,
+    ProductsModule,
   ],
 })
 export class AppModule implements NestModule {

@@ -1,6 +1,7 @@
 
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument } from 'mongoose';
+import { Role } from '../../../common/enums/role.enum.js';
 
 export type UserDocument = HydratedDocument<User>;
 
@@ -30,6 +31,13 @@ export class User {
     default: false,
   })
   isVerified: boolean;
+
+  @Prop({
+    type: String,
+    enum: Role,
+    default: Role.CUSTOMER,
+  })
+  role!: Role;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);

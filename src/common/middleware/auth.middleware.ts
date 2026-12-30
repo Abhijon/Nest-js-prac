@@ -7,11 +7,13 @@ import { ConfigService } from '@nestjs/config';
 import type { Request, Response, NextFunction } from 'express';
 
 import { verifyJwt } from '../utils/jwt.util.js';
+import { Role } from '../enums/role.enum.js';
 
 interface AuthenticatedRequest extends Request {
   user?: {
     sub: string;
     email: string;
+    role: Role;
   };
 }
 
@@ -50,7 +52,8 @@ export class AuthMiddleware {
 
       if (
         typeof payload.sub !== 'string' ||
-        typeof payload.email !== 'string'
+        typeof payload.email !== 'string' ||
+        !Object.values(Role).includes(payload.role)
       ) {
         throw new Error('Invalid JWT payload');
       }
@@ -58,6 +61,7 @@ export class AuthMiddleware {
       req.user = {
         sub: payload.sub,
         email: payload.email,
+        role: payload.role,
       };
 
       next();

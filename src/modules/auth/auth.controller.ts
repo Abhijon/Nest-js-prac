@@ -21,7 +21,11 @@ import {
 } from '@nestjs/swagger';
 
 import type { Request } from 'express';
+import { UseGuards } from '@nestjs/common';
 
+import { RolesGuard } from '../../common/guards/roles.guard.js';
+import { Roles } from '../../common/decorators/roles.decorator.js';
+import { Role } from '../../common/enums/role.enum.js';
 import { AuthService } from './auth.service.js';
 import { SignupDto } from './dto/signup.dto.js';
 import { VerifyOtpDto } from './dto/verify-otp.dto.js';
@@ -41,6 +45,42 @@ export class AuthController {
     private readonly authService: AuthService,
   ) {}
 
+
+  // ADMIN SIGNUP
+@Post('admin/signup')
+@ApiOperation({
+  summary: 'Register a new admin',
+  description: 'Creates an admin account without OTP verification. Only existing admins can register new admins.',
+})
+@ApiCreatedResponse({
+  description: 'Admin registered successfully',
+})
+@ApiUnauthorizedResponse({
+  description: 'Missing, invalid or expired JWT token',
+})
+@ApiForbiddenResponse({
+  description: 'Only admins can register new admins',
+})
+signupAdmin(@Body() signupDto: SignupDto) {
+  return this.authService.signupAdmin(signupDto);
+}
+
+// ADMIN LOGIN
+@Post('admin/login')
+@HttpCode(HttpStatus.OK)
+@ApiOperation({
+  summary: 'Admin login',
+  description: 'Authenticates an admin and generates a JWT access token without OTP verification.',
+})
+@ApiOkResponse({
+  description: 'Admin login successful',
+})
+@ApiUnauthorizedResponse({
+  description: 'Invalid admin credentials',
+})
+loginAdmin(@Body() loginDto: LoginDto) {
+  return this.authService.loginAdmin(loginDto);
+}
   // SIGNUP
   @Post('signup')
   @ApiOperation({
