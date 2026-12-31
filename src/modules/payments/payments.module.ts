@@ -23,6 +23,7 @@ import { AuthMiddleware } from '../../common/middleware/auth.middleware.js';
   ],
   controllers: [PaymentsController, PaymentsWebhookController],
   providers: [PaymentsService, RazorpayService],
+  exports: [PaymentsService],
 })
 export class PaymentsModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

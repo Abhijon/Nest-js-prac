@@ -23,10 +23,14 @@ import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { UpdateProductStatusDto } from './dto/update-product-status.dto.js';
 import { CloudinaryService } from '../../config/cloudinary.config.js';
+import { RedisService } from '../../config/redis.config.js';
 import {
   getPagination,
   getPaginationMetadata,
 } from '../../common/utils/pagination.util.js';
+
+const PRODUCTS_CACHE_TTL_SECONDS = 300;
+const PRODUCTS_VERSION_KEY = 'products:version';
 
 @Injectable()
 export class ProductsService {
@@ -38,6 +42,8 @@ export class ProductsService {
 
     @InjectConnection()
     private readonly connection: Connection,
+
+    private readonly redisService: RedisService,
   ) { }
 
   // UPDATE PRODUCT BY ID
@@ -154,6 +160,8 @@ export class ProductsService {
         );
       }
 
+      await this.clearProductsCache();
+
       // Transaction has committed successfully.
       // Delete old Cloudinary images only after commit.
       if (transactionResult.oldImageKeys.length > 0) {
@@ -237,6 +245,8 @@ export class ProductsService {
       throw new NotFoundException('Product not found');
     }
 
+    await this.clearProductsCache();
+
     return {
       message: `Product ${product.isActive ? 'activated' : 'deactivated'} successfully`,
       data: {
@@ -260,6 +270,8 @@ export class ProductsService {
   if (!product) {
     throw new NotFoundException('Product not found');
   }
+
+  await this.clearProductsCache();
 
   // Then delete the associated Cloudinary images.
   const deletionResults = await Promise.allSettled(
@@ -289,6 +301,22 @@ export class ProductsService {
   async findAll(page?: string, limit?: string) {
     const pagination = getPagination({ page, limit });
 
+    // Return the saved response if this page is already in Redis.
+    const cacheKey = await this.getProductsCacheKey(
+      pagination.page,
+      pagination.limit,
+    );
+
+    const cachedResponse =
+      await this.redisService.get<Record<string, unknown>>(cacheKey);
+
+    if (cachedResponse) {
+      console.log('[Cache] HIT', cacheKey);
+      return cachedResponse;
+    }
+
+    console.log('[Cache] MISS', cacheKey);
+
     const filter = { isActive: true };
 
     const [products, totalItems] = await Promise.all([
@@ -302,7 +330,7 @@ export class ProductsService {
       this.productModel.countDocuments(filter).exec(),
     ]);
 
-    return {
+    const response = {
       message: 'Products retrieved successfully',
 
       data: products.map((product) => {
@@ -322,6 +350,14 @@ export class ProductsService {
         totalItems,
       ),
     };
+
+    await this.redisService.set(
+      cacheKey,
+      response,
+      PRODUCTS_CACHE_TTL_SECONDS,
+    );
+
+    return response;
   }
 
   // GET PRODUCT BY ID
@@ -402,6 +438,8 @@ export class ProductsService {
         owner: userId,
       });
 
+      await this.clearProductsCache();
+
       return {
         message: 'Product created successfully',
         data: product,
@@ -420,5 +458,20 @@ export class ProductsService {
         'Failed to create product',
       );
     }
+  }
+
+  // HELPERS
+
+  // The version is part of the key, so changing it skips every old page.
+  private async getProductsCacheKey(page: number, limit: number) {
+    const version =
+      (await this.redisService.get<number>(PRODUCTS_VERSION_KEY)) ?? 0;
+
+    return `products:v${version}:page=${page}:limit=${limit}`;
+  }
+
+  // Old pages are never read again and expire by themselves.
+  private async clearProductsCache() {
+    await this.redisService.increment(PRODUCTS_VERSION_KEY);
   }
 }

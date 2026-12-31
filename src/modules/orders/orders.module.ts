@@ -13,10 +13,12 @@ import {
   Address,
   AddressSchema,
 } from '../addresses/schemas/address.schema.js';
+import { PaymentsModule } from '../payments/payments.module.js';
 import { AuthMiddleware } from '../../common/middleware/auth.middleware.js';
 
 @Module({
   imports: [
+    PaymentsModule,
     MongooseModule.forFeature([
       { name: Order.name, schema: OrderSchema },
       { name: Cart.name, schema: CartSchema },

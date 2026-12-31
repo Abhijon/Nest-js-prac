@@ -9,6 +9,7 @@ import { ConfigModule } from '@nestjs/config';
 import { ScheduleModule } from '@nestjs/schedule';
 
 import { DatabaseModule } from './database/database.module.js';
+import { RedisModule } from './database/redis.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { HealthModule } from './modules/health/health.module.js';
@@ -27,6 +28,7 @@ import { PaymentsModule } from './modules/payments/payments.module.js';
     }),
     ScheduleModule.forRoot(),
     DatabaseModule,
+    RedisModule,
     UsersModule,
     AuthModule,
     HealthModule,

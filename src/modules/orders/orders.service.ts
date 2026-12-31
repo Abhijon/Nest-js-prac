@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { ConfigService } from '@nestjs/config';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import type { ClientSession, Connection, Model } from 'mongoose';
@@ -21,7 +22,10 @@ import {
   AddressDocument,
 } from '../addresses/schemas/address.schema.js';
 import { CreateOrderDto } from './dto/create-order.dto.js';
+import { VerifyCancelOrderDto } from './dto/verify-cancel-order.dto.js';
+import { PaymentsService } from '../payments/payments.service.js';
 import { OrderStatus } from '../../common/enums/order-status.enum.js';
+import { RefundStatus } from '../../common/enums/refund-status.enum.js';
 import {
   getPagination,
   getPaginationMetadata,
@@ -29,6 +33,10 @@ import {
 
 const ORDER_EXPIRY_MINUTES = 30;
 const ESTIMATED_DELIVERY_DAYS = 10;
+const CANCEL_OTP_EXPIRY_MINUTES = 10;
+
+// Unpaid orders are just cancelled. Paid orders are also refunded.
+const CANCELLABLE_STATUSES = [OrderStatus.PENDING_PAYMENT, OrderStatus.PAID];
 
 const MINUTE_IN_MS = 60 * 1000;
 const DAY_IN_MS = 24 * 60 * MINUTE_IN_MS;
@@ -50,6 +58,10 @@ export class OrdersService {
 
     @InjectConnection()
     private readonly connection: Connection,
+
+    private readonly configService: ConfigService,
+
+    private readonly paymentsService: PaymentsService,
   ) {}
 
   // CREATE ORDER FROM CART
@@ -211,6 +223,78 @@ export class OrdersService {
     };
   }
 
+  // REQUEST ORDER CANCELLATION
+
+  async requestCancel(userId: string, orderId: string) {
+    await this.findCancellableOrder(userId, orderId);
+
+    const otpExpiresAt = new Date(
+      Date.now() + CANCEL_OTP_EXPIRY_MINUTES * MINUTE_IN_MS,
+    );
+
+    await this.orderModel
+      .updateOne(
+        { _id: orderId, user: userId },
+        { $set: { cancelOtpExpiresAt: otpExpiresAt } },
+      )
+      .exec();
+
+    return {
+      message: 'Please enter the OTP to cancel your order',
+      data: { orderId, otpExpiresAt },
+    };
+  }
+
+  // CANCEL ORDER WITH OTP
+
+  async verifyCancel(
+    userId: string,
+    orderId: string,
+    verifyCancelOrderDto: VerifyCancelOrderDto,
+  ) {
+    const order = await this.findCancellableOrder(userId, orderId);
+
+    if (!order.cancelOtpExpiresAt || order.cancelOtpExpiresAt <= new Date()) {
+      throw new BadRequestException(
+        'OTP has expired. Please request cancellation again.',
+      );
+    }
+
+    const staticOtp = this.configService.getOrThrow<string>('STATIC_OTP');
+
+    if (verifyCancelOrderDto.otp !== staticOtp) {
+      throw new BadRequestException('Invalid OTP');
+    }
+
+    try {
+      const wasPaid = await this.cancelOrder(userId, orderId);
+
+      // Sent after the transaction. If it fails, a job tries it again.
+      const refundStatus = wasPaid
+        ? await this.paymentsService.refundOrder(orderId)
+        : RefundStatus.NONE;
+
+      return {
+        message: wasPaid
+          ? 'Order cancelled successfully. Your payment will be refunded.'
+          : 'Order cancelled successfully',
+        data: {
+          orderId,
+          orderStatus: OrderStatus.CANCELLED,
+          refundStatus,
+        },
+      };
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+
+      console.error('Cancel order failed:', error);
+
+      throw new InternalServerErrorException('Failed to cancel order');
+    }
+  }
+
   // EXPIRE UNPAID ORDERS (RUNS EVERY MINUTE)
 
   @Cron(CronExpression.EVERY_MINUTE)
@@ -234,6 +318,85 @@ export class OrdersService {
 
   // HELPERS
 
+  private async findCancellableOrder(userId: string, orderId: string) {
+    const order = await this.orderModel
+      .findOne({ _id: orderId, user: userId })
+      .exec();
+
+    if (!order) {
+      throw new NotFoundException('Order not found');
+    }
+
+    if (order.status === OrderStatus.CANCELLED) {
+      throw new BadRequestException('Order is already cancelled');
+    }
+
+    if (!CANCELLABLE_STATUSES.includes(order.status)) {
+      throw new BadRequestException('This order can no longer be cancelled');
+    }
+
+    return order;
+  }
+
+  // Order, stock and refund status are updated together, or not at all.
+  private async cancelOrder(userId: string, orderId: string) {
+    const session = await this.connection.startSession();
+
+    try {
+      return await session.withTransaction(async () => {
+        // Matches only the first time, so stock is never returned twice.
+        const order = await this.orderModel
+          .findOneAndUpdate(
+            {
+              _id: orderId,
+              user: userId,
+              status: { $in: CANCELLABLE_STATUSES },
+            },
+            {
+              $set: {
+                status: OrderStatus.CANCELLED,
+                cancelledAt: new Date(),
+              },
+            },
+            { returnDocument: 'before', session },
+          )
+          .exec();
+
+        if (!order) {
+          throw new BadRequestException(
+            'This order can no longer be cancelled',
+          );
+        }
+
+        await this.restoreStock(order.items, session);
+
+        // The status it had before this update.
+        const wasPaid = order.status === OrderStatus.PAID;
+
+        if (wasPaid) {
+          await this.paymentsService.markForRefund(orderId, session);
+        }
+
+        return wasPaid;
+      });
+    } finally {
+      await session.endSession();
+    }
+  }
+
+  // Put the reserved stock back on sale.
+  private async restoreStock(items: OrderItem[], session: ClientSession) {
+    for (const item of items) {
+      await this.productModel
+        .updateOne(
+          { _id: item.product },
+          { $inc: { stock: item.quantity } },
+          { session },
+        )
+        .exec();
+    }
+  }
+
   private async expireOrder(orderId: string) {
     const session = await this.connection.startSession();
 
@@ -252,16 +415,7 @@ export class OrdersService {
           return;
         }
 
-        // Put the reserved stock back on sale.
-        for (const item of order.items) {
-          await this.productModel
-            .updateOne(
-              { _id: item.product },
-              { $inc: { stock: item.quantity } },
-              { session },
-            )
-            .exec();
-        }
+        await this.restoreStock(order.items, session);
       });
     } finally {
       await session.endSession();

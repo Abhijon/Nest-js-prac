@@ -23,7 +23,7 @@ async function bootstrap() {
   // Swagger configuration
   const config = new DocumentBuilder()
     .setTitle('Nest Auth API')
-    .setDescription('Authentication and User Management API')
+    .setDescription('E-commerce Apis')
     .setVersion('1.0')
     .addServer('/api/v1')
     .addBearerAuth()
