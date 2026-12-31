@@ -21,11 +21,6 @@ import {
 } from '@nestjs/swagger';
 
 import type { Request } from 'express';
-import { UseGuards } from '@nestjs/common';
-
-import { RolesGuard } from '../../common/guards/roles.guard.js';
-import { Roles } from '../../common/decorators/roles.decorator.js';
-import { Role } from '../../common/enums/role.enum.js';
 import { AuthService } from './auth.service.js';
 import { SignupDto } from './dto/signup.dto.js';
 import { VerifyOtpDto } from './dto/verify-otp.dto.js';

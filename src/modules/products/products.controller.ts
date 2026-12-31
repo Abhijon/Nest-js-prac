@@ -14,7 +14,7 @@ import {
   UseFilters,
   Query,
 } from '@nestjs/common';
-
+import { ProductIdPipe } from '../../common/pipes/product-id.pipe.js';
 import type { AuthenticatedRequest } from '../../common/interfaces/authenticated-request.interface.js';
 import { FilesInterceptor } from '@nestjs/platform-express';
 
@@ -104,7 +104,7 @@ export class ProductsController {
   description: 'Internal server error.',
 })
 update(
-  @Param('id') id: string,
+  @Param('id', ProductIdPipe) id: string,
   @Body() updateProductDto: UpdateProductDto,
   @UploadedFiles() files: Express.Multer.File[],
   @Req() req: AuthenticatedRequest,
@@ -175,7 +175,7 @@ findAll(
 @ApiNotFoundResponse({ description: 'Product not found.' })
 @ApiInternalServerErrorResponse({ description: 'Internal server error.' })
 updateStatus(
-  @Param('id') id: string,
+  @Param('id', ProductIdPipe) id: string,
   @Body() updateProductStatusDto: UpdateProductStatusDto,
   @Req() req: AuthenticatedRequest,
 ) {
@@ -210,7 +210,7 @@ updateStatus(
   @ApiInternalServerErrorResponse({
     description: 'Internal server error.',
   })
-  findOne(@Param('id') id: string) {
+  findOne(@Param('id', ProductIdPipe) id: string) {
     return this.productsService.findOne(id);
   }
 
@@ -316,7 +316,7 @@ updateStatus(
 @ApiNotFoundResponse({ description: 'Product not found.' })
 @ApiInternalServerErrorResponse({ description: 'Failed to delete product or associated images.' })
 remove(
-  @Param('id') id: string,
+  @Param('id',ProductIdPipe) id: string,
   @Req() req: AuthenticatedRequest,
 ) {
   return this.productsService.remove(id, req.user.sub);

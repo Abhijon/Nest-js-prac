@@ -5,7 +5,8 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // rawBody is needed to check the Razorpay webhook signature
+  const app = await NestFactory.create(AppModule, { rawBody: true });
 
   // Global API prefix
   app.setGlobalPrefix('api/v1');
@@ -42,4 +43,4 @@ async function bootstrap() {
   console.log(`Swagger documentation: http://localhost:${port}/docs`);
 }
 
-bootstrap();
+void bootstrap();

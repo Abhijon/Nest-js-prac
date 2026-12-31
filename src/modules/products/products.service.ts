@@ -7,13 +7,13 @@ import {
 } from '@nestjs/common';
 
 import { InjectModel, InjectConnection } from '@nestjs/mongoose';
-import { isValidObjectId } from 'mongoose';
+
 
 import type {
   Model,
   Connection,
   ClientSession,
-  
+
 } from 'mongoose';
 
 import { fileTypeFromBuffer } from 'file-type';
@@ -23,6 +23,10 @@ import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { UpdateProductStatusDto } from './dto/update-product-status.dto.js';
 import { CloudinaryService } from '../../config/cloudinary.config.js';
+import {
+  getPagination,
+  getPaginationMetadata,
+} from '../../common/utils/pagination.util.js';
 
 @Injectable()
 export class ProductsService {
@@ -34,7 +38,7 @@ export class ProductsService {
 
     @InjectConnection()
     private readonly connection: Connection,
-  ) {}
+  ) { }
 
   // UPDATE PRODUCT BY ID
 
@@ -44,9 +48,7 @@ export class ProductsService {
     files: Express.Multer.File[] | undefined,
     userId: string,
   ) {
-    if (!isValidObjectId(id)) {
-      throw new BadRequestException('Invalid product ID');
-    }
+
 
     const incomingFiles = files ?? [];
 
@@ -173,17 +175,9 @@ export class ProductsService {
         }
       }
 
-      const { imageKeys, ...productData } =
-        transactionResult.product.toObject();
-
       return {
         message: 'Product updated successfully',
-        data: {
-          ...productData,
-          images: imageKeys.map((key) =>
-            this.cloudinaryService.getImageUrl(key),
-          ),
-        },
+        data: transactionResult.product,
       };
     } catch (error) {
       // The transaction did not complete successfully.
@@ -219,9 +213,7 @@ export class ProductsService {
     updateProductStatusDto: UpdateProductStatusDto,
     userId: string,
   ) {
-    if (!isValidObjectId(id)) {
-      throw new BadRequestException('Invalid product ID');
-    }
+
 
     const product = await this.productModel
       .findOneAndUpdate(
@@ -257,75 +249,58 @@ export class ProductsService {
   // PERMANENTLY DELETE PRODUCT
 
   async remove(id: string, userId: string) {
-    if (!isValidObjectId(id)) {
-      throw new BadRequestException('Invalid product ID');
-    }
+  // Delete the MongoDB document first, only if this user owns it.
+  const product = await this.productModel
+    .findOneAndDelete({
+      _id: id,
+      owner: userId,
+    })
+    .exec();
 
-    const product = await this.productModel
-      .findOne({
-        _id: id,
-        owner: userId,
-      })
-      .exec();
-
-    if (!product) {
-      throw new NotFoundException('Product not found');
-    }
-
-    // Delete associated Cloudinary images first.
-    await Promise.all(
-      product.imageKeys.map((key) =>
-        this.cloudinaryService.deleteImage(key),
-      ),
-    );
-
-    // Permanently delete the MongoDB document.
-    await this.productModel
-      .deleteOne({ _id: product._id })
-      .exec();
-
-    return {
-      message: 'Product permanently deleted successfully',
-    };
+  if (!product) {
+    throw new NotFoundException('Product not found');
   }
+
+  // Then delete the associated Cloudinary images.
+  const deletionResults = await Promise.allSettled(
+    product.imageKeys.map((key) =>
+      this.cloudinaryService.deleteImage(key),
+    ),
+  );
+
+  const failedDeletions = deletionResults.filter(
+    (result) => result.status === 'rejected',
+  );
+
+  if (failedDeletions.length > 0) {
+    console.error(
+      'Some Cloudinary images could not be deleted:',
+      failedDeletions,
+    );
+  }
+
+  return {
+    message: 'Product permanently deleted successfully',
+  };
+}
 
   // GET ALL ACTIVE PRODUCTS WITH PAGINATION
 
   async findAll(page?: string, limit?: string) {
-    const currentPage = page === undefined ? 1 : Number(page);
-    const pageLimit = limit === undefined ? 10 : Number(limit);
+    const pagination = getPagination({ page, limit });
 
-    if (
-      !Number.isInteger(currentPage) ||
-      currentPage < 1 ||
-      !Number.isInteger(pageLimit) ||
-      pageLimit < 1 ||
-      pageLimit > 100
-    ) {
-      throw new BadRequestException(
-        'Page must be a positive integer and limit must be between 1 and 100',
-      );
-    }
-
-    const skip = (currentPage - 1) * pageLimit;
-
-    const filter = {
-      isActive: true,
-    };
+    const filter = { isActive: true };
 
     const [products, totalItems] = await Promise.all([
       this.productModel
         .find(filter)
-        .skip(skip)
-        .limit(pageLimit)
+        .sort({ _id: -1 })
+        .skip(pagination.skip)
+        .limit(pagination.limit)
         .exec(),
 
-      this.productModel
-        .countDocuments(filter)
-        .exec(),
+      this.productModel.countDocuments(filter).exec(),
     ]);
-
-    const totalPages = Math.ceil(totalItems / pageLimit);
 
     return {
       message: 'Products retrieved successfully',
@@ -341,23 +316,18 @@ export class ProductsService {
         };
       }),
 
-      pagination: {
-        currentPage,
-        limit: pageLimit,
+      pagination: getPaginationMetadata(
+        pagination.page,
+        pagination.limit,
         totalItems,
-        totalPages,
-        hasNextPage: currentPage < totalPages,
-        hasPreviousPage: currentPage > 1 && totalItems > 0,
-      },
+      ),
     };
   }
 
   // GET PRODUCT BY ID
 
   async findOne(id: string) {
-    if (!isValidObjectId(id)) {
-      throw new BadRequestException('Invalid product ID');
-    }
+
 
     const product = await this.productModel
       .findOne({
