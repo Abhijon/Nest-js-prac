@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   Post,
   Query,
@@ -32,6 +34,7 @@ import { Role } from '../../common/enums/role.enum.js';
 
 import { OrdersService } from './orders.service.js';
 import { CreateOrderDto } from './dto/create-order.dto.js';
+import { VerifyCancelOrderDto } from './dto/verify-cancel-order.dto.js';
 
 @ApiTags('Orders')
 @ApiBearerAuth()
@@ -98,5 +101,61 @@ export class OrdersController {
     @Req() req: AuthenticatedRequest,
   ) {
     return this.ordersService.findOne(req.user.sub, id);
+  }
+
+  // REQUEST ORDER CANCELLATION
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Request order cancellation',
+    description:
+      'Checks that the order can be cancelled and asks for the OTP. The order is not cancelled yet.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'MongoDB ObjectId of the order.',
+    example: '6952a123456789abcdef1234',
+  })
+  @ApiOkResponse({ description: 'OTP is required to cancel the order.' })
+  @ApiBadRequestResponse({
+    description: 'Invalid order ID or order cannot be cancelled.',
+  })
+  @ApiNotFoundResponse({ description: 'Order not found.' })
+  requestCancel(
+    @Param('id', OrderIdPipe) id: string,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.ordersService.requestCancel(req.user.sub, id);
+  }
+
+  // CANCEL ORDER WITH OTP
+  @Post(':id/cancel/verify')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Cancel order with OTP',
+    description:
+      'Cancels the order and puts its stock back. Paid orders are refunded in full.',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'MongoDB ObjectId of the order.',
+    example: '6952a123456789abcdef1234',
+  })
+  @ApiOkResponse({ description: 'Order cancelled successfully.' })
+  @ApiBadRequestResponse({
+    description: 'Invalid or expired OTP, or order cannot be cancelled.',
+  })
+  @ApiNotFoundResponse({ description: 'Order not found.' })
+  @ApiInternalServerErrorResponse({ description: 'Failed to cancel order.' })
+  verifyCancel(
+    @Param('id', OrderIdPipe) id: string,
+    @Body() verifyCancelOrderDto: VerifyCancelOrderDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.ordersService.verifyCancel(
+      req.user.sub,
+      id,
+      verifyCancelOrderDto,
+    );
   }
 }

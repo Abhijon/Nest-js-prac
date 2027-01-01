@@ -91,6 +91,13 @@ export class Order {
 
   @Prop({ required: true })
   estimatedDeliveryDate!: Date;
+
+  // Set when the customer asks to cancel. The OTP works until this time.
+  @Prop()
+  cancelOtpExpiresAt?: Date;
+
+  @Prop()
+  cancelledAt?: Date;
 }
 
 export const OrderSchema = SchemaFactory.createForClass(Order);

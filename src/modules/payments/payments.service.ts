@@ -7,7 +7,8 @@ import {
 } from '@nestjs/common';
 
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import type { Connection, Model } from 'mongoose';
+import { Cron, CronExpression } from '@nestjs/schedule';
+import type { ClientSession, Connection, Model } from 'mongoose';
 
 import { Payment, PaymentDocument } from './schemas/payment.schema.js';
 import {
@@ -195,6 +196,78 @@ export class PaymentsService {
     }
   }
 
+  // MARK PAYMENT FOR REFUND (INSIDE THE CANCEL ORDER TRANSACTION)
+
+  async markForRefund(orderId: string, session: ClientSession) {
+    const result = await this.paymentModel
+      .updateOne(
+        {
+          order: orderId,
+          status: PaymentStatus.CAPTURED,
+          refundStatus: RefundStatus.NONE,
+        },
+        { $set: { refundStatus: RefundStatus.PENDING } },
+        { session },
+      )
+      .exec();
+
+    // Undo the cancellation if there is no payment to refund.
+    if (result.matchedCount === 0) {
+      throw new Error(`No captured payment found for order ${orderId}`);
+    }
+  }
+
+  // REFUND A CANCELLED ORDER
+
+  // Never throws, because the order is already cancelled at this point.
+  async refundOrder(orderId: string): Promise<RefundStatus> {
+    try {
+      const payment = await this.paymentModel
+        .findOne({ order: orderId })
+        .orFail()
+        .exec();
+
+      await this.sendPendingRefund(payment);
+
+      const savedPayment = await this.paymentModel
+        .findById(payment._id)
+        .orFail()
+        .exec();
+
+      return savedPayment.refundStatus;
+    } catch (error) {
+      console.error('Refund failed, it will be tried again:', error);
+
+      return RefundStatus.PENDING;
+    }
+  }
+
+  // RETRY REFUNDS THAT WERE NOT SENT (RUNS EVERY 5 MINUTES)
+
+  @Cron(CronExpression.EVERY_5_MINUTES)
+  async retryPendingRefunds() {
+    try {
+      const payments = await this.paymentModel
+        .find({
+          refundStatus: RefundStatus.PENDING,
+          razorpayRefundId: { $exists: false },
+        })
+        .limit(100)
+        .exec();
+
+      for (const payment of payments) {
+        try {
+          await this.sendPendingRefund(payment);
+        } catch (error) {
+          // One failed refund must not stop the others.
+          console.error('Refund retry failed:', error);
+        }
+      }
+    } catch (error) {
+      console.error('Retrying refunds failed:', error);
+    }
+  }
+
   // HELPERS
 
   // Every click on Pay now gets the same Razorpay order.
@@ -289,21 +362,35 @@ export class PaymentsService {
       .orFail()
       .exec();
 
-    const isSecondPayment =
-      savedPayment.razorpayPaymentId !== razorpayPayment.id;
-
-    const isRefundNotSent =
-      savedPayment.refundStatus === RefundStatus.PENDING &&
-      !savedPayment.razorpayRefundId;
-
-    if (isSecondPayment || isRefundNotSent) {
-      const refund = await this.razorpayService.refundPayment(
-        razorpayPayment.id,
-        razorpayPayment.amount,
-      );
-
-      await this.saveRefund(refund);
+    // A second payment for the same order is always returned.
+    if (savedPayment.razorpayPaymentId !== razorpayPayment.id) {
+      await this.sendRefund(razorpayPayment.id, razorpayPayment.amount);
+      return;
     }
+
+    await this.sendPendingRefund(savedPayment);
+  }
+
+  // Does nothing if no refund is needed or it was already sent.
+  private async sendPendingRefund(payment: PaymentDocument) {
+    if (
+      payment.refundStatus !== RefundStatus.PENDING ||
+      payment.razorpayRefundId ||
+      !payment.razorpayPaymentId
+    ) {
+      return;
+    }
+
+    await this.sendRefund(payment.razorpayPaymentId, payment.amount);
+  }
+
+  private async sendRefund(razorpayPaymentId: string, amount: number) {
+    const refund = await this.razorpayService.refundPayment(
+      razorpayPaymentId,
+      amount,
+    );
+
+    await this.saveRefund(refund);
   }
 
   // Payment and order are updated together, or not at all.
@@ -333,7 +420,7 @@ export class PaymentsService {
           )
           .exec();
 
-        // The order expired before the money arrived: give it back.
+        // The order expired or was cancelled before the money arrived.
         if (!order) {
           await this.paymentModel
             .updateOne(
@@ -393,7 +480,10 @@ export class PaymentsService {
     if (order.status === OrderStatus.PAID) {
       message = 'Payment successful';
     } else if (payment.refundStatus !== RefundStatus.NONE) {
-      message = 'Order had already expired. Your payment will be refunded.';
+      message =
+        order.status === OrderStatus.CANCELLED
+          ? 'Order was cancelled. Your payment will be refunded.'
+          : 'Order had already expired. Your payment will be refunded.';
     }
 
     return {
