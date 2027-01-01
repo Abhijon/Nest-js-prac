@@ -1,0 +1,78 @@
+name: Deploy
+
+# Runs when code reaches main. It can also be started by hand from the Actions tab.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# id-token lets GitHub log in to AWS without a saved access key
+permissions:
+  contents: read
+  id-token: write
+
+# Never run two deployments at the same time
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: nest-api
+  ECS_CLUSTER: nest-cluster
+
+jobs:
+  deploy:
+    name: Build and deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v5
+
+      - name: Log in to AWS
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # The commit ID is the tag, so every image can be traced back to its code.
+      # Tags are immutable, so a re-run uses the image that is already there.
+      - name: Build and push the image
+        id: image
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          if docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "Image already exists, skipping the build"
+          else
+            docker build --provenance=false -t "$IMAGE" .
+            docker push "$IMAGE"
+          fi
+          echo "uri=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "Image: \`$IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # The steps below are skipped until the ECS_SERVICE variable is added in GitHub
+      - name: Put the new image in the task definition
+        id: task
+        if: vars.ECS_SERVICE != ''
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: task-definition.prod.json
+          container-name: nest-api
+          image: ${{ steps.image.outputs.uri }}
+
+      - name: Deploy to ECS
+        if: vars.ECS_SERVICE != ''
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.task.outputs.task-definition }}
+          cluster: ${{ env.ECS_CLUSTER }}
+          service: ${{ vars.ECS_SERVICE }}
+          wait-for-service-stability: true

@@ -1,0 +1,58 @@
+{
+  "family": "nest-api",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": {
+    "cpuArchitecture": "X86_64",
+    "operatingSystemFamily": "LINUX"
+  },
+  "executionRoleArn": "arn:aws:iam::671984137370:role/nest-api-execution-role",
+  "containerDefinitions": [
+    {
+      "name": "nest-api",
+      "image": "REPLACED_BY_THE_PIPELINE",
+      "essential": true,
+      "portMappings": [{ "containerPort": 3000, "protocol": "tcp" }],
+      "linuxParameters": { "initProcessEnabled": true },
+      "environment": [
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PORT", "value": "3000" }
+      ],
+      "secrets": [
+        { "name": "MONGODB_URI", "valueFrom": "/nest-api/MONGODB_URI" },
+        { "name": "REDIS_URL", "valueFrom": "/nest-api/REDIS_URL" },
+        { "name": "JWT_SECRET", "valueFrom": "/nest-api/JWT_SECRET" },
+        { "name": "STATIC_OTP", "valueFrom": "/nest-api/STATIC_OTP" },
+        { "name": "RAZORPAY_KEY_ID", "valueFrom": "/nest-api/RAZORPAY_KEY_ID" },
+        { "name": "RAZORPAY_KEY_SECRET", "valueFrom": "/nest-api/RAZORPAY_KEY_SECRET" },
+        { "name": "RAZORPAY_WEBHOOK_SECRET", "valueFrom": "/nest-api/RAZORPAY_WEBHOOK_SECRET" },
+        { "name": "CLOUDINARY_CLOUD_NAME", "valueFrom": "/nest-api/CLOUDINARY_CLOUD_NAME" },
+        { "name": "CLOUDINARY_API_KEY", "valueFrom": "/nest-api/CLOUDINARY_API_KEY" },
+        { "name": "CLOUDINARY_API_SECRET", "valueFrom": "/nest-api/CLOUDINARY_API_SECRET" },
+        { "name": "CLOUDINARY_UPLOAD_PRESET", "valueFrom": "/nest-api/CLOUDINARY_UPLOAD_PRESET" }
+      ],
+      "healthCheck": {
+        "command": [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/v1/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 60
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/nest-api",
+          "awslogs-region": "ap-south-1",
+          "awslogs-stream-prefix": "api"
+        }
+      }
+    }
+  ]
+}
